@@ -1,0 +1,418 @@
+---
+title: "Data Loading Script Documentation"
+author: "Paul Kinuthia Kuguru"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    theme: united
+    highlight: tango
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = FALSE,
+  message = FALSE,
+  fig.width = 10,
+  fig.height = 6
+)
+```
+
+# Script Documentation: `01_load_data.R`
+
+<div style="background-color: #f0f8ff; padding: 15px; border-radius: 5px; border-left: 5px solid #2196F3;">
+
+**Script Location:** `R/01_load_data.R`  
+**Last Updated:** `r Sys.Date()`  
+**Version:** 1.0  
+**Status:** ✅ Production Ready
+
+</div>
+
+---
+
+## Purpose
+
+This script downloads historical air quality data from Environment Canada's National Air Pollution Surveillance (NAPS) API. It serves as the **first step** in the analysis pipeline, retrieving raw data for five major Canadian cities from January 1, 2015 to December 31, 2025.
+
+### Key Responsibilities
+
+| Responsibility | Description |
+|----------------|-------------|
+| **API Connection** | Establishes connection to the NAPS API using `httr` |
+| **Data Download** | Retrieves PM2.5, O₃, and AQHI measurements |
+| **Caching** | Saves raw data locally to avoid repeated API calls |
+| **Logging** | Records download metadata for reproducibility |
+
+---
+
+## Inputs
+
+### Required Inputs
+
+| Input | Type | Description |
+|-------|------|-------------|
+| `cities` | Character vector | List of cities to analyze |
+| `start_date` | Date | Start of data collection period (YYYY-MM-DD) |
+| `end_date` | Date | End of data collection period (YYYY-MM-DD) |
+
+### Input Parameters Code
+
+```r
+# Define analysis parameters for all five cities
+cities <- c("Toronto", "Vancouver", "Montreal", "Calgary", "Halifax")
+start_date <- "2015-01-01"
+end_date <- "2025-12-31"
+```
+
+### Sample Input Customization
+
+```r
+# Example: Analyze only two cities for a shorter period
+cities <- c("Toronto", "Vancouver")
+start_date <- "2020-01-01"
+end_date <- "2024-12-31"
+
+# Run the data loading script with these parameters
+source("R/01_load_data.R")
+```
+
+---
+
+## Outputs
+
+### Generated Files
+
+| Output | Location | Format | Description |
+|--------|----------|--------|-------------|
+| `naps_data.rds` | `data/raw/` | .rds | Raw data from API in R binary format |
+| `download_log.txt` | `data/raw/` | .txt | Log file with download metadata |
+
+### Output Data Structure
+
+```r
+# Preview of the output data structure
+tibble(
+  city = character(),        # City name
+  date = Date(),             # Measurement date
+  pm25 = numeric(),          # PM2.5 concentration (µg/m³)
+  o3 = numeric(),            # Ozone concentration (ppb)
+  aqhi = numeric(),          # Air Quality Health Index
+  station_id = character(),  # Monitoring station ID
+  latitude = numeric(),      # Station latitude
+  longitude = numeric()      # Station longitude
+)
+```
+
+### Sample Output
+
+```{r sample-output, echo=FALSE}
+# This creates a sample output table
+library(tibble)
+set.seed(123)
+sample_data <- tibble(
+  city = rep(c("Toronto", "Vancouver", "Montreal"), each = 3),
+  date = rep(seq.Date(as.Date("2024-01-01"), by = "month", length.out = 3), times = 3),
+  pm25 = round(runif(9, 5, 25), 1),
+  o3 = round(runif(9, 10, 40), 1),
+  aqhi = round(runif(9, 2, 8), 1),
+  station_id = paste0("STA", sample(100:999, 9)),
+  latitude = round(runif(9, 43, 50), 4),
+  longitude = round(runif(9, -123, -60), 4)
+)
+knitr::kable(sample_data, 
+  caption = "**Sample Output Data** (First 3 cities, 3 months)",
+  digits = 1,
+  booktabs = TRUE)
+```
+
+---
+
+## Dependencies
+
+### Required R Packages
+
+```{r dependencies, eval=FALSE}
+# List of required packages for this script
+required_packages <- c(
+  "httr",        # For API calls
+  "jsonlite",    # For parsing JSON responses
+  "dplyr",       # For data manipulation
+  "lubridate",   # For date handling
+  "here",        # For file path management
+  "readr"        # For reading/writing data
+)
+```
+
+### Installation Code
+
+```r
+# Install all required packages in one go
+install.packages(c(
+  "httr",
+  "jsonlite",
+  "dplyr",
+  "lubridate",
+  "here",
+  "readr"
+))
+
+# Or install with renv for reproducibility
+if (!require("renv")) install.packages("renv")
+renv::restore()
+```
+
+### System Requirements
+
+- **R Version:** 4.0.0 or higher
+- **Internet Connection:** Required for API access
+- **Storage:** ~100 MB free space for raw data
+
+---
+
+## Usage Instructions
+
+### Running the Script
+
+```r
+# Method 1: Source the script directly
+source("R/01_load_data.R")
+
+# Method 2: Run individual functions
+library(here)
+source(here("R", "01_load_data.R"))
+```
+
+### Code Walkthrough
+
+#### Step 1: Load Required Libraries
+
+```r
+# Load necessary packages
+library(httr)
+library(jsonlite)
+library(dplyr)
+library(lubridate)
+library(here)
+library(readr)
+
+cat("✅ Libraries loaded successfully\n")
+```
+
+#### Step 2: Configure Parameters
+
+```r
+# Define city list and date range
+cities <- c("Toronto", "Vancouver", "Montreal", "Calgary", "Halifax")
+start_date <- "2015-01-01"
+end_date <- "2025-12-31"
+
+# Create output directory if it doesn't exist
+output_dir <- here("data", "raw")
+if (!dir.exists(output_dir)) {
+  dir.create(output_dir, recursive = TRUE)
+  cat("📁 Created directory:", output_dir, "\n")
+}
+```
+
+#### Step 3: Fetch Data from API
+
+```r
+# Function to download data for a single city
+download_city_data <- function(city, start_date, end_date) {
+  cat("🌐 Fetching data for:", city, "\n")
+  
+  # Construct API URL
+  # > Note: The URL shown below is an example used for documentation purposes. 
+  # > Replace it with the actual API endpoint used in your project.
+  url <- paste0(
+    "https://api.ec.gc.ca/naps/",
+    "?city=", URLencode(city),
+    "&start=", start_date,
+    "&end=", end_date
+  )
+  
+  # Make API request
+  response <- GET(url, timeout(30))
+  
+  # Check for success
+  if (status_code(response) == 200) {
+    data <- content(response, as = "text", encoding = "UTF-8")
+    parsed_data <- fromJSON(data)
+    cat("✅ Successfully downloaded data for:", city, "\n")
+    return(parsed_data)
+  } else {
+    cat("❌ Failed to download data for:", city, "\n")
+    cat("HTTP Status:", status_code(response), "\n")
+    return(NULL)
+  }
+}
+```
+
+#### Step 4: Process and Save Data
+
+```r
+# Download data for all cities
+all_data <- list()
+
+for (city in cities) {
+  city_data <- download_city_data(city, start_date, end_date)
+  if (!is.null(city_data)) {
+    all_data[[city]] <- city_data
+  }
+}
+
+# Combine into single dataframe
+combined_data <- bind_rows(all_data, .id = "city")
+
+# Save raw data
+saveRDS(combined_data, file = here("data", "raw", "naps_data.rds"))
+
+# Save metadata log
+log_message <- paste(
+  "Download completed:", Sys.time(),
+  "\nNumber of cities:", length(cities),
+  "\nTotal rows:", nrow(combined_data),
+  "\nDate range:", start_date, "to", end_date
+)
+writeLines(log_message, con = here("data", "raw", "download_log.txt"))
+
+cat("✅ Data saved to:", here("data", "raw", "naps_data.rds"), "\n")
+cat("📊 Total rows downloaded:", nrow(combined_data), "\n")
+```
+
+---
+
+## Error Handling
+
+### Common Errors and Solutions
+
+| Error | Cause | Solution |
+|-------|-------|----------|
+| `HTTP 404` | City not found in API | Verify city name spelling |
+| `HTTP 429` | Rate limit exceeded | Wait and retry with exponential backoff |
+| `Timeout` | Slow internet or API down | Increase timeout parameter |
+| `No data` | Date range has no data | Check available date ranges |
+
+### Error Handling Code
+
+```r
+# Robust error handling with retry logic
+download_with_retry <- function(city, max_attempts = 3) {
+  for (attempt in 1:max_attempts) {
+    tryCatch({
+      result <- download_city_data(city, start_date, end_date)
+      return(result)
+    }, error = function(e) {
+      cat("⚠️ Attempt", attempt, "failed for:", city, "\n")
+      if (attempt == max_attempts) {
+        cat("❌ All attempts failed for:", city, "\n")
+        return(NULL)
+      }
+      Sys.sleep(2 ^ attempt)  # Exponential backoff
+    })
+  }
+}
+```
+
+---
+
+## Test Cases
+
+### Validation Tests
+
+```{r validation, eval=FALSE}
+# Test 1: Check that output file exists
+test_that("Raw data file is created", {
+  expect_true(file.exists(here("data", "raw", "naps_data.rds")))
+})
+
+# Test 2: Check data structure
+test_that("Data has expected columns", {
+  data <- readRDS(here("data", "raw", "naps_data.rds"))
+  expected_cols <- c("city", "date", "pm25", "o3", "aqhi")
+  expect_true(all(expected_cols %in% colnames(data)))
+})
+
+# Test 3: Check date range
+test_that("Data covers correct date range", {
+  data <- readRDS(here("data", "raw", "naps_data.rds"))
+  expect_true(min(data$date) >= as.Date("2015-01-01"))
+  expect_true(max(data$date) <= as.Date("2025-12-31"))
+})
+```
+
+### Running Tests
+
+```r
+# Install testthat if not already installed
+if (!require("testthat")) install.packages("testthat")
+
+# Run validation tests
+library(testthat)
+test_file("tests/test_load_data.R")
+```
+
+---
+
+## Performance Considerations
+
+### Optimization Tips
+
+| Issue | Impact | Solution |
+|-------|--------|----------|
+| **Large API calls** | Slow download | Use pagination or chunked requests |
+| **Memory usage** | Can exceed 2GB | Process cities one at a time |
+| **Repeated downloads** | Waste of time/bandwidth | Cache results with date check |
+
+### Performance Metrics
+
+```{r performance, eval=FALSE}
+# Time the download process
+start_time <- Sys.time()
+
+# Run the download
+source("R/01_load_data.R")
+
+end_time <- Sys.time()
+duration <- difftime(end_time, start_time, units = "mins")
+
+cat("⏱️ Download completed in:", round(duration, 2), "minutes\n")
+```
+
+---
+
+## Session Information
+
+```{r session-info, eval=FALSE}
+# Display R session information for reproducibility
+sessionInfo()
+```
+
+---
+
+## References
+
+| Resource | Link | Description |
+|----------|------|-------------|
+| **NAPS API Documentation** | [Official Environment Canada Documentation](https://www.canada.ca/en/environment-climate-change/services/air-pollution/monitoring-networks-data/national-air-pollution-surveillance.html) | Environment Canada API details |
+| **httr Package** | [https://httr.r-lib.org/](https://httr.r-lib.org/) | HTTP requests in R |
+| **jsonlite Package** | [https://cran.r-project.org/web/packages/jsonlite/](https://cran.r-project.org/web/packages/jsonlite/) | JSON parsing in R |
+
+---
+
+## Changelog
+
+| Version | Date | Changes |
+|---------|------|---------|
+| 1.0 | `r Sys.Date()` | Initial documentation created |
+
+---
+
+<div style="background-color: #f5f5f5; padding: 15px; border-radius: 5px; border-left: 5px solid #4CAF50;">
+
+**📝 Note:** This script should be run **first** in the analysis pipeline. All subsequent scripts rely on the output `naps_data.rds` file created here.
+
+</div>
